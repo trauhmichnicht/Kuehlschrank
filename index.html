@@ -17,7 +17,7 @@
     <!-- Das iPhone braucht für den Home-Bildschirm ein PNG-Bild (SVG versteht es dort nicht) -->
     <link rel="apple-touch-icon" href="apple-touch-icon.png">
     <!-- "?v=1" bei CSS und JS: nach Änderungen hochzählen, damit das iPhone die neue Datei lädt -->
-    <link rel="stylesheet" href="styles.css?v=2">
+    <link rel="stylesheet" href="styles.css?v=3">
     <title>Kühlschrank</title>
   </head>
   <body>
@@ -69,11 +69,15 @@
     </div>
 
     <!-- ============ KAMERA / BARCODE-SCANNER ============ -->
-    <div class="scanner" id="scanner" hidden>
+    <div class="scanner" id="scanner" data-mode="barcode" hidden>
       <!-- playsinline + muted sind auf dem iPhone nötig, sonst startet das Video nicht im Fenster -->
       <video id="scanner-video" playsinline muted autoplay></video>
       <!-- Der helle Rahmen zeigt, wohin der Barcode gehalten werden soll -->
-      <div class="scanner-frame" aria-hidden="true"><span class="scanner-line"></span></div>
+      <!-- data-mode="barcode" oder "mhd" (setzt das JavaScript): im MHD-Modus ist der Rahmen flacher -->
+      <div class="scanner-frame" aria-hidden="true">
+        <span class="scanner-line"></span>
+        <span class="scanner-frame-label" data-only="mhd">MHD</span>
+      </div>
       <div class="scanner-top">
         <button class="scanner-close" type="button" data-action="close-scanner">Abbrechen</button>
       </div>
@@ -81,9 +85,11 @@
         <p class="scanner-hint" id="scanner-hint">Kamera wird gestartet …</p>
         <!-- Kleingedruckte Fehlergründe, falls der Scanner nicht lädt -->
         <p class="scanner-detail" id="scanner-detail" hidden></p>
+        <!-- data-only: Knopf nur im jeweiligen Modus zeigen -->
         <div class="scanner-actions">
-          <button type="button" data-action="manual-barcode">Nummer eintippen</button>
-          <button type="button" data-action="no-barcode">Ohne Barcode</button>
+          <button type="button" data-action="manual-barcode" data-only="barcode">Nummer eintippen</button>
+          <button type="button" data-action="no-barcode" data-only="barcode">Ohne Barcode</button>
+          <button type="button" data-action="skip-mhd" data-only="mhd">Überspringen</button>
         </div>
       </div>
     </div>
@@ -97,6 +103,6 @@
 
     <!-- Zuerst die festen Daten, dann das eigentliche Programm -->
     <script src="data.js?v=1"></script>
-    <script src="app.js?v=3"></script>
+    <script src="app.js?v=4"></script>
   </body>
 </html>

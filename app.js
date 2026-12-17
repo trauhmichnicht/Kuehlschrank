@@ -798,8 +798,12 @@ function openAddForm(opts = {}) {
   const category = known ? known.category : tagCategory || (guess && guess.category) || "sonstiges";
   const emoji = known ? known.emoji : (guess && guess.emoji) || getCategory(category).emoji;
   const place = known && known.place ? known.place : getCategory(category).place;
-  // MHD-Vorschlag: so lange haltbar wie beim letzten Mal (falls bekannt)
-  const mhd = known && Number.isFinite(known.shelfDays) ? addDaysISO(known.shelfDays) : "";
+  // MHD: gescannt (aus dem Code oder vom Etikett), sonst Vorschlag "so lange haltbar wie beim letzten Mal"
+  const learned = known && Number.isFinite(known.shelfDays) ? addDaysISO(known.shelfDays) : "";
+  const mhd = opts.mhd || learned;
+  const mhdHint = opts.mhdSource === "code" ? "✓ MHD aus dem Code gelesen."
+    : opts.mhdSource === "etikett" ? "✓ MHD vom Etikett gelesen. Bitte kurz prüfen."
+    : learned ? "Vorschlag: so lange haltbar wie beim letzten Mal. Bitte kurz prüfen." : "";
 
   // Hinweis oben im Formular
   let notice = "";
@@ -842,12 +846,16 @@ function openAddForm(opts = {}) {
       </div>
 
       <div class="field"><span class="label">Mindestens haltbar bis</span>
-        <input class="input" type="date" id="f-mhd" value="${mhd}">
+        <div class="date-row">
+          <input class="input" type="date" id="f-mhd" value="${mhd}">
+          <!-- Kamera-Knopf: das aufgedruckte MHD scannen -->
+          <button type="button" class="btn-secondary date-scan" id="f-mhd-scan" aria-label="MHD mit der Kamera scannen">📷 Scannen</button>
+        </div>
         <div class="chip-row" id="f-mhd-chips">
           ${MHD_SHORTCUTS.map((s) => `<button type="button" class="chip" data-days="${s.days}">${s.label}</button>`).join("")}
           <button type="button" class="chip" data-days="none">Ohne MHD</button>
         </div>
-        ${mhd ? `<small class="hint">Vorschlag: so lange haltbar wie beim letzten Mal. Bitte kurz prüfen.</small>` : ""}
+        <small class="hint" id="f-mhd-hint" ${mhdHint ? "" : "hidden"}>${mhdHint}</small>
       </div>
 
       <button type="submit" class="btn-primary btn-block">In den Vorrat legen</button>
@@ -901,11 +909,28 @@ function openAddForm(opts = {}) {
       countOut.textContent = count;
     });
 
+    // Hinweis unter dem Datum anzeigen oder ausblenden
+    const mhdHintEl = root.querySelector("#f-mhd-hint");
+    const setMhdHint = (text) => { mhdHintEl.textContent = text; mhdHintEl.hidden = !text; };
+
     // Schnellknöpfe für das MHD
     root.querySelector("#f-mhd-chips").addEventListener("click", (event) => {
       const btn = event.target.closest("[data-days]");
       if (!btn) return;
       mhdInput.value = btn.dataset.days === "none" ? "" : addDaysISO(Number(btn.dataset.days));
+      setMhdHint("");
+    });
+    mhdInput.addEventListener("change", () => setMhdHint(""));
+
+    // Kamera-Knopf: nur das MHD scannen, das Formular bleibt darunter offen
+    root.querySelector("#f-mhd-scan").addEventListener("click", () => {
+      openScanner({
+        mode: "mhd",
+        onDate: (iso) => {
+          mhdInput.value = iso;
+          setMhdHint("✓ MHD vom Etikett gelesen. Bitte kurz prüfen.");
+        }
+      });
     });
 
     // Neue Produkte: Cursor gleich ins Namensfeld setzen
@@ -1295,10 +1320,19 @@ const scanner = {
   active: false,                          // läuft der Scanner gerade?
   stream: null,                           // das Kamerabild
   timer: null,                            // Zeitgeber für den nächsten Erkennungsversuch
-  canvas: document.createElement("canvas"),
+  canvas: document.createElement("canvas"),     // Bildausschnitt für den Barcode-Leser
+  ocrCanvas: document.createElement("canvas"),  // Bildausschnitt für die Texterkennung
   detector: null,                         // der Barcode-Leser (wird beim ersten Mal geladen)
   detectorName: "",                       // welcher der Lese-Wege funktioniert hat
-  loading: null                           // läuft das Laden gerade?
+  loading: null,                          // läuft das Laden des Barcode-Lesers gerade?
+  ocr: null,                              // die Texterkennung fürs MHD (wird beim ersten Mal geladen)
+  ocrLoading: null,                       // läuft das Laden der Texterkennung gerade?
+  mode: "barcode",                        // "barcode" oder "mhd" (siehe setScannerMode)
+  session: 0,                             // zählt hoch bei jedem Öffnen/Schließen; alte Schleifen hören dann auf
+  pending: null,                          // gescannter Barcode, während noch das MHD gelesen wird
+  onDate: null,                           // Funktion fürs Formular, wenn nur das MHD gescannt wird
+  votes: new Map(),                       // wie oft welches Datum erkannt wurde
+  mhdStarted: 0                           // wann der MHD-Modus begonnen hat
 };
 
 function setScanHint(text) {
@@ -1338,7 +1372,11 @@ function loadScript(src) {
      5. Dieselbe Ersatz-Bibliothek aus dem Internet.
    Jeder Weg muss zuerst einen Test-Barcode richtig lesen. Nur dann wird er benutzt. */
 
-const BARCODE_FORMATS = ["ean_13", "ean_8", "upc_a", "upc_e"];   // die Barcode-Arten auf Lebensmitteln
+/* Die Barcode-Arten, nach denen gesucht wird:
+   - EAN/UPC: der normale Strichcode auf fast allen Produkten (nur Produktnummer)
+   - DataMatrix, QR-Code, Code 128, DataBar Expanded: Codes nach dem GS1-Standard,
+     die zusätzlich das MHD enthalten können (z. B. auf Fleisch und Käse) */
+const BARCODE_FORMATS = ["ean_13", "ean_8", "upc_a", "upc_e", "data_matrix", "qr_code", "code_128", "databar_expanded", "databar_expanded_stacked"];
 const TEST_CODE = "4006381333931";                                 // beliebiger gültiger EAN-13-Code zum Testen
 const LOAD_TIMEOUT_MS = 20000;                                     // so lange darf ein Weg höchstens laden
 
@@ -1401,7 +1439,7 @@ async function createNativeDetector() {
   if (!("BarcodeDetector" in window)) throw new Error("nicht vorhanden");
   const supported = await window.BarcodeDetector.getSupportedFormats();
   const usable = BARCODE_FORMATS.filter((f) => supported.includes(f));
-  if (!usable.length) throw new Error("kann keine EAN-Codes lesen");
+  if (!usable.includes("ean_13")) throw new Error("kann keine EAN-Codes lesen");
   return new window.BarcodeDetector({ formats: usable });
 }
 
@@ -1427,7 +1465,10 @@ async function createJsDetector(script) {
   if (!window.ZXing) await loadScript(script);
   const Z = window.ZXing;
   const hints = new Map();
-  hints.set(Z.DecodeHintType.POSSIBLE_FORMATS, [Z.BarcodeFormat.EAN_13, Z.BarcodeFormat.EAN_8, Z.BarcodeFormat.UPC_A, Z.BarcodeFormat.UPC_E]);
+  hints.set(Z.DecodeHintType.POSSIBLE_FORMATS, [
+    Z.BarcodeFormat.EAN_13, Z.BarcodeFormat.EAN_8, Z.BarcodeFormat.UPC_A, Z.BarcodeFormat.UPC_E,
+    Z.BarcodeFormat.DATA_MATRIX, Z.BarcodeFormat.QR_CODE, Z.BarcodeFormat.CODE_128, Z.BarcodeFormat.RSS_EXPANDED
+  ]);
   const reader = new Z.MultiFormatReader();
   reader.setHints(hints);
   return {
@@ -1485,37 +1526,40 @@ async function findWorkingDetector() {
   throw error;
 }
 
-/* Öffnet die Kamera und sucht laufend nach einem Barcode */
-async function openScanner() {
-  closeSheet();
-  scannerEl.hidden = false;
+/* ---------- Ablauf beim Scannen ----------
+   Der Scanner hat zwei Modi:
+     "barcode"  sucht den Strichcode des Produkts.
+     "mhd"      liest das aufgedruckte Mindesthaltbarkeitsdatum per Texterkennung.
+   Normaler Ablauf: Strichcode scannen → die Kamera bleibt an und wechselt
+   in den MHD-Modus → Datum scannen → Formular öffnet sich fertig ausgefüllt.
+   Enthält der Code schon ein MHD (GS1-Codes), entfällt der zweite Schritt.
+   Aus dem Formular heraus kann man auch nur das MHD scannen ("onDate"). */
+
+/* Öffnet die Kamera.
+   options.mode   "barcode" (Standard) oder "mhd"
+   options.onDate Funktion, die das erkannte Datum bekommt (nur MHD scannen) */
+async function openScanner(options = {}) {
+  const mode = options.mode || "barcode";
+  if (mode === "barcode") closeSheet();   // beim reinen MHD-Scan bleibt das Formular darunter offen
+  scanner.session += 1;                   // alte, evtl. noch laufende Schleifen erkennen daran, dass sie aufhören sollen
   scanner.active = true;
+  scanner.onDate = options.onDate || null;
+  scanner.pending = null;
+  scannerEl.hidden = false;
+  setScannerMode(mode);
   setScanHint("Kamera wird gestartet …");
   setScanDetail("");
 
-  // Den Barcode-Leser schon laden, während die Kamera startet: das spart Zeit
-  const detectorPromise = getDetector();
-  detectorPromise.catch(() => {});   // Fehler werden weiter unten behandelt
+  // Lesewerkzeuge schon laden, während die Kamera startet: das spart Zeit.
+  // Die Texterkennung wird auch im Barcode-Modus vorgeladen, weil sie gleich danach gebraucht wird.
+  const detectorPromise = mode === "barcode" ? getDetector() : null;
+  if (detectorPromise) detectorPromise.catch(() => {});   // Fehler werden weiter unten behandelt
+  getOcr().catch(() => {});
 
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    setScanHint("Die Kamera ist hier nicht verfügbar. Die App muss über https:// geöffnet werden. Du kannst die Nummer auch eintippen.");
-    return;
-  }
+  if (!(await startCamera())) return;
 
-  try {
-    // Rückkamera ("environment") in guter Auflösung anfordern
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: false,
-      video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } }
-    });
-    if (!scanner.active) { stream.getTracks().forEach((t) => t.stop()); return; }   // inzwischen abgebrochen
-    scanner.stream = stream;
-    video.srcObject = stream;
-    await video.play().catch(() => {});
-  } catch (error) {
-    setScanHint(error && error.name === "NotAllowedError"
-      ? "Kein Zugriff auf die Kamera. Erlaube ihn in den iPhone-Einstellungen (Safari › Kamera) oder tippe die Nummer ein."
-      : "Die Kamera konnte nicht gestartet werden. Tippe die Nummer ein.");
+  if (mode === "mhd") {
+    mhdLoop(scanner.session);
     return;
   }
 
@@ -1533,37 +1577,77 @@ async function openScanner() {
   }
   if (!scanner.active) return;
   setScanHint("Halte den Barcode in den Rahmen");
-  scanLoop(detector);
+  barcodeLoop(detector, scanner.session);
 }
 
-/* Etwa sechsmal pro Sekunde ein Bild aus der Mitte des Kamerabilds prüfen */
-function scanLoop(detector) {
-  const context = scanner.canvas.getContext("2d", { willReadFrequently: true });
+/* Schaltet die Rückkamera ein. Gibt true zurück, wenn das geklappt hat. */
+async function startCamera() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    setScanHint("Die Kamera ist hier nicht verfügbar. Die App muss über https:// geöffnet werden.");
+    return false;
+  }
+  try {
+    // Rückkamera ("environment") in guter Auflösung anfordern
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } }
+    });
+    if (!scanner.active) { stream.getTracks().forEach((t) => t.stop()); return false; }   // inzwischen abgebrochen
+    scanner.stream = stream;
+    video.srcObject = stream;
+    await video.play().catch(() => {});
+    return true;
+  } catch (error) {
+    setScanHint(error && error.name === "NotAllowedError"
+      ? "Kein Zugriff auf die Kamera. Erlaube ihn in den iPhone-Einstellungen (Safari › Kamera)."
+      : "Die Kamera konnte nicht gestartet werden.");
+    return false;
+  }
+}
+
+/* Stellt Rahmenform und Knöpfe passend zum Modus ein (siehe styles.css: data-mode) */
+function setScannerMode(mode) {
+  scanner.mode = mode;
+  scannerEl.dataset.mode = mode;
+  scanner.votes = new Map();
+  scanner.mhdStarted = Date.now();
+}
+
+/* Schneidet einen Bereich aus der Mitte des Kamerabilds aus und legt ihn auf eine Zeichenfläche.
+   widthShare  = Anteil der Bildbreite, heightRatio = Höhe im Verhältnis zur Breite,
+   maxWidth    = auf diese Breite verkleinern (große Bilder brauchen sonst zu lange) */
+function grabFrame(canvas, widthShare, heightRatio, maxWidth) {
+  const vw = video.videoWidth;
+  const vh = video.videoHeight;
+  const sw = Math.round(vw * widthShare);
+  const sh = Math.round(Math.min(vh * 0.6, sw * heightRatio));
+  const sx = Math.round((vw - sw) / 2);
+  const sy = Math.round((vh - sh) / 2);
+  const scale = Math.min(1, maxWidth / sw);
+  canvas.width = Math.round(sw * scale);
+  canvas.height = Math.round(sh * scale);
+  canvas.getContext("2d", { willReadFrequently: true }).drawImage(video, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+  return canvas;
+}
+
+/* Kurzes grünes Aufleuchten des Rahmens als Rückmeldung "erkannt" */
+function flashHit() {
+  scannerEl.classList.add("is-hit");
+  setTimeout(() => scannerEl.classList.remove("is-hit"), 250);
+}
+
+/* Barcode-Modus: etwa sechsmal pro Sekunde ein Bild aus der Mitte prüfen */
+function barcodeLoop(detector, session) {
   const tick = async () => {
-    if (!scanner.active) return;
+    if (!scanner.active || scanner.session !== session || scanner.mode !== "barcode") return;
     try {
       if (video.readyState >= 2 && video.videoWidth) {
-        // Nur den mittleren Streifen auswerten (dort ist der Rahmen): schneller und genauer
-        const vw = video.videoWidth;
-        const vh = video.videoHeight;
-        const sw = Math.round(vw * 0.9);
-        const sh = Math.round(Math.min(vh * 0.5, vw * 0.6));
-        const sx = Math.round((vw - sw) / 2);
-        const sy = Math.round((vh - sh) / 2);
-        const scale = Math.min(1, 1280 / sw);     // sehr große Bilder verkleinern
-        scanner.canvas.width = Math.round(sw * scale);
-        scanner.canvas.height = Math.round(sh * scale);
-        context.drawImage(video, sx, sy, sw, sh, 0, 0, scanner.canvas.width, scanner.canvas.height);
-
-        const codes = await detector.detect(scanner.canvas);
-        const hit = codes.find((c) => /^\d{8,14}$/.test(c.rawValue));
-        if (hit && scanner.active) {
-          scannerEl.classList.add("is-hit");      // kurzes grünes Aufleuchten
-          setTimeout(() => {
-            scannerEl.classList.remove("is-hit");
-            stopScanner();
-            handleBarcode(hit.rawValue);
-          }, 180);
+        const codes = await detector.detect(grabFrame(scanner.canvas, 0.9, 0.6, 1280));
+        // Jeden gefundenen Code auswerten; einer mit MHD hat Vorrang
+        const parsed = codes.map((c) => parseScannedCode(c.rawValue)).filter(Boolean);
+        const hit = parsed.find((p) => p.mhd) || parsed[0];
+        if (hit && scanner.active && scanner.session === session) {
+          onProductCode(hit);
           return;
         }
       }
@@ -1575,38 +1659,364 @@ function scanLoop(detector) {
   tick();
 }
 
+/* Ein Produktcode wurde erkannt */
+function onProductCode(hit) {
+  flashHit();
+  // Der Code enthält schon das MHD (GS1): fertig, Formular öffnen
+  if (hit.mhd) {
+    setTimeout(() => {
+      stopScanner();
+      handleBarcode(hit.barcode, { mhd: hit.mhd, mhdSource: "code" });
+    }, 200);
+    return;
+  }
+  // Sonst: Produkt im Hintergrund suchen und mit derselben Kamera das MHD lesen
+  scanner.pending = { barcode: hit.barcode, options: productOptions(hit.barcode) };
+  setScannerMode("mhd");
+  setScanHint("Barcode erkannt ✓ – jetzt das aufgedruckte MHD in den Rahmen halten");
+  // Sobald der Produktname bekannt ist, ihn im Hinweis anzeigen
+  scanner.pending.options.then((opts) => {
+    const name = opts.product ? opts.product.name : opts.info && opts.info.name;
+    const emoji = opts.product ? opts.product.emoji : "";
+    if (name && scanner.active && scanner.mode === "mhd" && scanner.pending && scanner.pending.barcode === hit.barcode) {
+      setScanHint(`${emoji} ${name} ✓ – jetzt das MHD in den Rahmen halten`.trim());
+    }
+  });
+  mhdLoop(scanner.session);
+}
+
+/* MHD-Modus: das Kamerabild immer wieder per Texterkennung lesen, bis ein Datum
+   zweimal gleich erkannt wurde (einmal könnte ein Lesefehler sein). */
+async function mhdLoop(session) {
+  let ocr;
+  try {
+    if (!scanner.ocr) setScanDetail("Texterkennung wird geladen … (beim ersten Mal einige MB, danach schnell)");
+    ocr = await getOcr();
+    setScanDetail("");
+  } catch (error) {
+    console.error(error);
+    if (scanner.session !== session) return;
+    setScanDetail("Die Texterkennung konnte nicht geladen werden (Internet nötig). Tippe auf „Überspringen“ und gib das Datum selbst ein.");
+    return;
+  }
+
+  let round = 0;
+  const tick = async () => {
+    if (!scanner.active || scanner.session !== session || scanner.mode !== "mhd") return;
+    try {
+      if (video.readyState >= 2 && video.videoWidth) {
+        // Schmaler Streifen in der Bildmitte; jedes zweite Mal leicht weichgezeichnet,
+        // das verbindet die Punkte von Nadeldrucker-Schrift zu Linien
+        const frame = prepareForOcr(grabFrame(scanner.ocrCanvas, 0.85, 0.3, 1200), round % 2 === 1);
+        round += 1;
+        const result = await ocr.recognize(frame);
+        if (!scanner.active || scanner.session !== session || scanner.mode !== "mhd") return;
+        const dates = findDatesInText(result.data.text);
+        if (dates.length) {
+          // Mehrere Daten (z. B. Herstell- und Ablaufdatum): das späteste ist das MHD
+          const best = dates.sort().pop();
+          const votes = (scanner.votes.get(best) || 0) + 1;
+          scanner.votes.set(best, votes);
+          if (votes >= 2) {
+            flashHit();
+            setTimeout(() => finishMhd(best), 200);
+            return;
+          }
+          setScanHint(`Erkannt: ${formatDate(best)} … kurz still halten`);
+        } else if (Date.now() - scanner.mhdStarted > 20000) {
+          setScanHint("Noch kein Datum erkannt. Halte das Datum näher und gerade in den Rahmen, oder tippe auf „Überspringen“.");
+        }
+      }
+    } catch (error) {
+      console.warn(error);
+    }
+    scanner.timer = setTimeout(tick, 120);
+  };
+  tick();
+}
+
+/* Der MHD-Schritt ist beendet: mit erkanntem Datum oder übersprungen (iso = null) */
+async function finishMhd(iso) {
+  const onDate = scanner.onDate;
+  const pending = scanner.pending;
+  stopScanner();
+
+  // MHD nur für das offene Formular gescannt
+  if (onDate) {
+    if (iso) onDate(iso);
+    return;
+  }
+  if (!pending) return;
+  // Falls die Produktsuche noch läuft, kurz eine Ladeanzeige zeigen
+  openSheet(`${sheetHeader("Einen Moment …")}<div class="loading"><span class="spinner"></span><p>Suche Produkt ${esc(pending.barcode)} …</p></div>`);
+  const opts = await pending.options;
+  openAddForm({ ...opts, mhd: iso, mhdSource: iso ? "etikett" : null });
+}
+
 /* Kamera ausschalten und Scanner schließen */
 function stopScanner() {
   scanner.active = false;
+  scanner.session += 1;
+  scanner.pending = null;
+  scanner.onDate = null;
   clearTimeout(scanner.timer);
   if (scanner.stream) scanner.stream.getTracks().forEach((t) => t.stop());
   scanner.stream = null;
   video.srcObject = null;
   scannerEl.hidden = true;
+  setScannerMode("barcode");
 }
 
-/* Ein Barcode wurde gelesen oder eingetippt: Produkt suchen und Formular öffnen */
-async function handleBarcode(raw) {
+/* Sucht ein Produkt zu einem Barcode: erst in den eigenen Produkten, dann in
+   Open Food Facts. Liefert die passenden Angaben für das Einräumen-Formular. */
+async function productOptions(code) {
+  const known = findProductByBarcode(code);
+  if (known) return { product: known, barcode: code };
+  try {
+    const info = await lookupProduct(code);
+    return { barcode: code, info: info || {}, notFound: !info || !info.name };
+  } catch (error) {
+    return { barcode: code, offline: true };
+  }
+}
+
+/* Ein Barcode wurde eingetippt (oder enthielt schon ein MHD): Produkt suchen und Formular öffnen.
+   extra = zusätzliche Angaben fürs Formular, z. B. { mhd, mhdSource } */
+async function handleBarcode(raw, extra = {}) {
   const code = normalizeBarcode(raw);
   if (code.length < 8) {
     showToast("Diese Nummer ist zu kurz für einen Barcode.");
     return;
   }
+  // Bekannte Produkte brauchen kein Internet, alle anderen kurz eine Ladeanzeige
+  if (!findProductByBarcode(code)) {
+    openSheet(`${sheetHeader("Einen Moment …")}<div class="loading"><span class="spinner"></span><p>Suche Produkt ${esc(code)} …</p></div>`);
+  }
+  openAddForm({ ...(await productOptions(code)), ...extra });
+}
 
-  // Schon einmal gescannt? Dann sofort einräumen, ohne Internet.
-  const known = findProductByBarcode(code);
-  if (known) {
-    openAddForm({ product: known, barcode: code });
-    return;
+
+/* ==========================================================================
+   9b. MHD AUS CODES UND AUS AUFGEDRUCKTEM TEXT LESEN
+   ========================================================================== */
+
+/* Wertet den Inhalt eines gescannten Codes aus.
+   Gibt { barcode, mhd } zurück (mhd ist null, wenn der Code keins enthält),
+   oder null, wenn es kein Produktcode ist (z. B. ein Werbe-QR-Code). */
+function parseScannedCode(raw) {
+  const text = String(raw || "").trim();
+  // Normaler Strichcode: nur 8 bis 14 Ziffern
+  if (/^\d{8,14}$/.test(text)) return { barcode: normalizeBarcode(text), mhd: null };
+  const gs1 = parseGS1(text);
+  if (!gs1 || !gs1.gtin) return null;
+  // GS1 schreibt die Produktnummer immer 14-stellig mit führender 0 (GTIN-14).
+  // Die erste 0 weglassen ergibt die gewohnte 13-stellige Nummer.
+  const barcode = normalizeBarcode(gs1.gtin.length === 14 && gs1.gtin[0] === "0" ? gs1.gtin.slice(1) : gs1.gtin);
+  return { barcode, mhd: gs1.mhd };
+}
+
+/* GS1 ist ein weltweiter Standard für Produktcodes. Ein GS1-Code besteht aus
+   Feldern mit einer Kennzahl ("Application Identifier", AI) davor, z. B.:
+     (01) 04012345678901   Produktnummer (GTIN)
+     (15) 261220           mindestens haltbar bis 20.12.2026 (JJMMTT)
+     (17) 261220           zu verbrauchen bis 20.12.2026
+     (10) L1234            Charge
+   Je nach Code-Art kommt der Inhalt in einer von drei Schreibweisen an:
+     "(01)04012345678901(17)261220"          mit Klammern
+     "0104012345678901" + "17261220" …      ohne Klammern, Felder mit unsichtbarem Trennzeichen
+     "https://id.gs1.org/01/0401…?17=261220" als Internetadresse (GS1 Digital Link, oft im QR-Code) */
+function parseGS1(text) {
+  const fields = {};
+  let input = text.replace(/^\][A-Za-z]\d/, "");   // evtl. vorangestellte Code-Kennung wie "]d2" entfernen
+
+  if (/^https?:\/\//i.test(input)) {
+    // --- Internetadresse: /01/<GTIN>/10/<Charge>?17=<Datum> ---
+    let url;
+    try { url = new URL(input); } catch (error) { return null; }
+    const parts = url.pathname.split("/").filter(Boolean);
+    for (let i = 0; i < parts.length - 1; i++) {
+      if (/^\d{2,4}$/.test(parts[i])) fields[parts[i]] = decodeURIComponent(parts[i + 1]);
+    }
+    url.searchParams.forEach((value, key) => { if (/^\d{2,4}$/.test(key)) fields[key] = value; });
+  } else if (input.startsWith("(")) {
+    // --- Mit Klammern ---
+    const re = /\((\d{2,4})\)([^(]*)/g;
+    let m;
+    while ((m = re.exec(input))) fields[m[1]] = m[2].trim();
+  } else {
+    // --- Ohne Klammern: Felder nacheinander abschneiden ---
+    const GS = "\u001d";                           // unsichtbares Trennzeichen zwischen Feldern
+    input = input.replace(/[\u001d]/g, GS);
+    const fixed = { "00": 18, "01": 14, "02": 14, "11": 6, "12": 6, "13": 6, "15": 6, "16": 6, "17": 6, "20": 2 };
+    let pos = 0;
+    while (pos < input.length) {
+      if (input[pos] === GS) { pos += 1; continue; }
+      const two = input.slice(pos, pos + 2);
+      let ai, len = null;
+      if (fixed[two]) { ai = two; len = fixed[two]; }
+      else if (/^3[1-6]$/.test(two)) { ai = input.slice(pos, pos + 4); len = 6; }       // Gewichte/Maße, z. B. 3103
+      else if (two === "41") { ai = input.slice(pos, pos + 3); len = 13; }             // Lieferorte
+      else if (/^(10|21|22|30|37|9\d)$/.test(two)) { ai = two; }                       // Felder variabler Länge
+      else if (/^(24[0-3]|25[0-5]|40[0-3]|42[0-6])$/.test(input.slice(pos, pos + 3))) { ai = input.slice(pos, pos + 3); }
+      else if (/^[78]\d{3}$/.test(input.slice(pos, pos + 4))) { ai = input.slice(pos, pos + 4); }
+      else break;                                  // unbekanntes Feld: hier aufhören
+      pos += ai.length;
+      if (len === null) {                          // variable Länge: bis zum Trennzeichen oder Ende
+        const end = input.indexOf(GS, pos);
+        len = (end === -1 ? input.length : end) - pos;
+      }
+      fields[ai] = input.slice(pos, pos + len);
+      pos += len;
+    }
   }
 
-  openSheet(`${sheetHeader("Einen Moment …")}<div class="loading"><span class="spinner"></span><p>Suche Produkt ${esc(code)} …</p></div>`);
-  try {
-    const info = await lookupProduct(code);
-    openAddForm({ barcode: code, info: info || {}, notFound: !info || !info.name });
-  } catch (error) {
-    openAddForm({ barcode: code, offline: true });
+  const gtin = fields["01"] || fields["02"] || null;
+  if (!gtin || !/^\d{8,14}$/.test(gtin)) return null;
+  // Haltbarkeit: "mindestens haltbar bis" (15) und "zu verbrauchen bis" (17).
+  // Stehen beide drin, gilt das frühere Datum.
+  const dates = ["15", "17"].map((ai) => gs1Date(fields[ai])).filter(Boolean).sort();
+  return { gtin, mhd: dates[0] || null };
+}
+
+/* GS1-Datum "JJMMTT" → "JJJJ-MM-TT". Tag "00" bedeutet "Ende des Monats". */
+function gs1Date(value) {
+  if (!/^\d{6}$/.test(value || "")) return null;
+  const year = 2000 + Number(value.slice(0, 2));
+  const month = Number(value.slice(2, 4));
+  let day = Number(value.slice(4, 6));
+  if (month < 1 || month > 12) return null;
+  if (day === 0) day = new Date(year, month, 0).getDate();   // letzter Tag des Monats
+  return isoIfValid(year, month, day, false);
+}
+
+/* Prüft ein Datum und gibt es als "JJJJ-MM-TT" zurück, oder null.
+   checkRange: nur Daten zwischen 60 Tagen in der Vergangenheit und 6 Jahren
+   in der Zukunft gelten (filtert Lesefehler der Texterkennung heraus). */
+function isoIfValid(year, month, day, checkRange = true) {
+  if (year < 100) year += 2000;
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const date = new Date(year, month - 1, day);
+  if (date.getMonth() !== month - 1) return null;            // z. B. 31.02. gibt es nicht
+  const iso = toISO(date);
+  if (checkRange) {
+    const days = daysUntil(iso);
+    if (days < -60 || days > 6 * 366) return null;
   }
+  return iso;
+}
+
+/* Monatsnamen auf Deutsch und Englisch, wie sie auf Packungen stehen (z. B. "20 DEZ 2026", "BEST BY DEC 20 2026") */
+const MONTH_NAMES = {
+  JAN: 1, JÄN: 1, FEB: 2, MAR: 3, MÄR: 3, MRZ: 3, APR: 4, MAY: 5, MAI: 5, JUN: 6, JUL: 7,
+  AUG: 8, SEP: 9, OCT: 10, OKT: 10, NOV: 11, DEC: 12, DEZ: 12
+};
+
+/* Sucht in einem erkannten Text alle Angaben, die ein Datum sein können.
+   Gibt eine Liste von "JJJJ-MM-TT" zurück. Erkennt u. a.:
+     20.12.26  20.12.2026  20-12-26  2026-12-20  12.2027 (= Monatsende)
+     12/20/26 (amerikanisch: Monat/Tag)  20 DEZ 2026  DEC 20 2026  20DEC26 */
+function findDatesInText(rawText) {
+  const found = new Set();       // vollständige Daten mit Tag
+  const monthOnly = new Set();   // nur Monat und Jahr: zählen nur, wenn nichts Genaueres da ist
+  const upper = String(rawText || "").toUpperCase();
+  // Texterkennung verwechselt gern Buchstaben und Ziffern (O/0, I/1, S/5 …).
+  // Für die Suche nach Zahlen-Daten werden diese Buchstaben in Ziffern umgewandelt.
+  const digits = upper
+    .replace(/[OQDU]/g, "0").replace(/[IL|!\]\[T]/g, "1").replace(/S/g, "5")
+    .replace(/B/g, "8").replace(/Z/g, "2").replace(/G/g, "6");
+
+  // 1) Tag, Monat und Jahr als Zahlen, getrennt durch . / - oder ,
+  const full = /(\d{1,4})\s?([.\/\-,])\s?(\d{1,2})\s?[.\/\-,]\s?(\d{4}|\d{2})(?!\d)/g;
+  let m;
+  while ((m = full.exec(digits))) {
+    const [, a, sep, b, c] = m;
+    if (a.length === 4) { add(isoIfValid(+a, +b, +c)); continue; }       // 2026-12-20
+    if (a.length > 2) continue;
+    let day = +a, month = +b;
+    // Mit Schrägstrich ist meist die amerikanische Reihenfolge Monat/Tag gemeint,
+    // mit Punkt oder Strich die deutsche Tag.Monat. Passt es nicht, andersherum versuchen.
+    if (sep === "/" && day <= 12) [day, month] = [month, day];
+    if (month > 12 && day <= 12) [day, month] = [month, day];
+    add(isoIfValid(+c, month, day));
+  }
+
+  // 2) Nur Monat und Jahr, z. B. "12.2027" oder "12/2027" → letzter Tag des Monats
+  const monthYear = /(^|[^\d.\/\-,])(\d{1,2})\s?[.\/\-]\s?(20\d{2})(?![.\/\-]?\d)/g;
+  while ((m = monthYear.exec(digits))) addMonthEnd(+m[3], +m[2]);
+
+  // 3) Monatsnamen (im Originaltext, ohne Buchstaben-Umwandlung)
+  const names = Object.keys(MONTH_NAMES).join("|");
+  const dayMonthYear = new RegExp(`(\\d{1,2})\\.?\\s?(${names})[A-ZÄ]*\\.?\\s?(\\d{4}|\\d{2})(?!\\d)`, "g");
+  while ((m = dayMonthYear.exec(upper))) add(isoIfValid(+m[3], MONTH_NAMES[m[2]], +m[1]));
+  const monthDayYear = new RegExp(`(${names})[A-ZÄ]*\\.?\\s?(\\d{1,2}),?\\s(\\d{4}|\\d{2})(?!\\d)`, "g");
+  while ((m = monthDayYear.exec(upper))) add(isoIfValid(+m[3], MONTH_NAMES[m[1]], +m[2]));
+  const monthNameYear = new RegExp(`(${names})[A-ZÄ]*\\.?\\s?(20\\d{2})(?!\\d)`, "g");
+  while ((m = monthNameYear.exec(upper))) addMonthEnd(+m[2], MONTH_NAMES[m[1]]);
+
+  return found.size ? [...found] : [...monthOnly];
+
+  function add(iso) { if (iso) found.add(iso); }
+  function addMonthEnd(year, month) {
+    if (month < 1 || month > 12) return;
+    const iso = isoIfValid(year, month, new Date(year, month, 0).getDate());
+    if (iso) monthOnly.add(iso);
+  }
+}
+
+/* Bereitet ein Kamerabild für die Texterkennung vor: Graustufen und Kontrast
+   verstärken (dunkelster Punkt wird schwarz, hellster weiß). Mit soften=true
+   zusätzlich leicht weichzeichnen, damit Punkt-Schrift zu Linien verschmilzt. */
+function prepareForOcr(canvas, soften) {
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  const { width, height } = canvas;
+  const image = ctx.getImageData(0, 0, width, height);
+  const px = image.data;
+  let gray = new Uint8ClampedArray(width * height);
+  let min = 255, max = 0;
+  for (let i = 0, j = 0; i < px.length; i += 4, j++) {
+    const g = (px[i] * 299 + px[i + 1] * 587 + px[i + 2] * 114) / 1000;   // übliche Helligkeitsformel
+    gray[j] = g;
+    if (g < min) min = g;
+    if (g > max) max = g;
+  }
+  if (soften) {
+    // 3x3-Mittelwert: jeder Punkt wird zum Durchschnitt seiner Nachbarn
+    const out = new Uint8ClampedArray(gray.length);
+    for (let y = 1; y < height - 1; y++) {
+      for (let x = 1; x < width - 1; x++) {
+        let sum = 0;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) sum += gray[(y + dy) * width + x + dx];
+        out[y * width + x] = sum / 9;
+      }
+    }
+    gray = out;
+  }
+  const range = Math.max(1, max - min);
+  for (let i = 0, j = 0; i < px.length; i += 4, j++) {
+    const v = ((gray[j] - min) * 255) / range;
+    px[i] = px[i + 1] = px[i + 2] = v;
+  }
+  ctx.putImageData(image, 0, 0);
+  return canvas;
+}
+
+/* Lädt die Texterkennung Tesseract.js (beim ersten Mal ca. 5–8 MB aus dem
+   Internet, danach aus dem Speicher des iPhones). Merkt sich die fertige Erkennung. */
+function getOcr() {
+  if (scanner.ocr) return Promise.resolve(scanner.ocr);
+  if (!scanner.ocrLoading) {
+    scanner.ocrLoading = (async () => {
+      if (typeof WebAssembly !== "object") throw new Error("WebAssembly ist ausgeschaltet");
+      if (!window.Tesseract) await loadScript("https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/tesseract.min.js");
+      // "eng" = englisches Sprachmodell (für Ziffern und Monatsnamen genügt es), 1 = neues LSTM-Verfahren
+      const worker = await window.Tesseract.createWorker("eng", 1);
+      // Seitenmodus 11 = "verstreuter Text": findet einzelne Textstücke auf dem Etikett
+      await worker.setParameters({ tessedit_pageseg_mode: "11" });
+      scanner.ocr = worker;
+      return worker;
+    })().finally(() => { scanner.ocrLoading = null; });
+  }
+  return scanner.ocrLoading;
 }
 
 /* Fragt die freie Datenbank Open Food Facts nach dem Produkt.
@@ -1681,6 +2091,7 @@ document.addEventListener("click", (event) => {
     case "tab":            switchTab(el.dataset.tab); break;
     case "scan":           openScanner(); break;
     case "close-scanner":  stopScanner(); break;
+    case "skip-mhd":       finishMhd(null); break;
     case "manual-barcode": stopScanner(); openManualBarcode(); break;
     case "no-barcode":     stopScanner(); openAddForm({}); break;
     case "open-settings":  openSettings(); break;

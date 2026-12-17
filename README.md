@@ -4,7 +4,10 @@ Eine offlinefähige Web-App fürs iPhone. Du scannst den Barcode eines Produkts.
 
 ## Funktionen
 
-- **Barcode scannen:** Tippe auf den runden Knopf unten. Die App holt Name, Marke und Kategorie aus der freien Datenbank [Open Food Facts](https://de.openfoodfacts.org). Das MHD steht nicht im Barcode. Du gibst es beim Einräumen ein, per Datumsfeld oder Schnellknopf wie „+1 Woche“. Beim nächsten Scan desselben Produkts schlägt die App die Haltbarkeit vom letzten Mal vor.
+- **Barcode scannen:** Tippe auf den runden Knopf unten. Die App holt Name, Marke und Kategorie aus der freien Datenbank [Open Food Facts](https://de.openfoodfacts.org).
+- **MHD scannen:** Nach dem Barcode bleibt die Kamera an. Der Rahmen wird zu einem gelben Streifen, in den du das aufgedruckte MHD hältst. Die App liest das Datum per Texterkennung ([Tesseract.js](https://tesseract.projectnaptha.com)) und übernimmt es, sobald sie es zweimal gleich erkannt hat. Sie versteht z. B. „20.12.26“, „20.12.2026“, „12.2027“ (Monatsende), „12/20/26“ (amerikanisch) und „DEC 20 2026“. Mit „Überspringen“ gehst du ohne Datum weiter. Im Formular kannst du das MHD jederzeit über „📷 Scannen“ neu lesen lassen. Die Texterkennung wird beim ersten Mal aus dem Internet geladen (einige MB).
+- **MHD direkt aus dem Code:** Der normale Strichcode enthält nur die Produktnummer. Manche Produkte, z. B. Fleisch oder Käse, tragen aber einen GS1-Code mit Datum (DataMatrix, QR-Code, GS1-128 oder DataBar). Dann übernimmt die App das MHD direkt, und der zweite Schritt entfällt.
+- **Ohne Scan:** Das MHD lässt sich auch per Datumsfeld oder Schnellknopf wie „+1 Woche“ eingeben. Beim nächsten Einräumen desselben Produkts schlägt die App die Haltbarkeit vom letzten Mal vor.
 - **Ohne Barcode:** Für lose Ware wie Äpfel tippst du oben auf das „+“ oder im Scanner auf „Ohne Barcode“. Kennt die Datenbank ein Produkt nicht, gibst du den Namen einmal ein. Danach erkennt die App den Barcode auch ohne Internet.
 - **Gleiche Produkte zusammengefasst:** Hast du zwei Joghurts, steht dort „Joghurt 2x · MHD: 20.12.26“ mit dem nächsten Ablaufdatum. Antippen klappt die Zeile auf und zeigt jede Packung mit eigenem MHD.
 - **Füllstand als Kreisdiagramm:** Tippe auf das Kreisdiagramm, zum Beispiel nach dem Kochen, und stelle mit dem Schieberegler ein, wie viel noch da ist. Grün heißt viel, Orange halb und Rot fast leer. Bei 0 % oder „Aufgebraucht“ verschwindet die Packung. Bei der letzten Packung bietet die App an, das Produkt auf die Einkaufsliste zu setzen.
@@ -64,5 +67,7 @@ Alles wird lokal im Speicher der App auf dem iPhone abgelegt. Es gibt kein Konto
 | `barcode-detector.js`, `zxing_reader.wasm` | Barcode-Erkennung: [barcode-detector](https://github.com/Sec-ant/barcode-detector) 3.2.6 und [zxing-wasm](https://github.com/Sec-ant/zxing-wasm) 3.1.9 (MIT-Lizenz) |
 | `zxing-library.min.js` | Ersatz-Erkennung ohne WebAssembly: [@zxing/library](https://github.com/zxing-js/library) 0.23.0 (Apache-2.0-Lizenz) |
 | `*-LICENSE.txt` | Lizenztexte der drei Bibliotheken |
+
+Die Texterkennung fürs MHD ([Tesseract.js](https://github.com/naptha/tesseract.js) 7.0.0, Apache-2.0-Lizenz) liegt nicht in der App. Sie wird beim ersten MHD-Scan von jsDelivr geladen und danach vom iPhone zwischengespeichert.
 
 Produktdaten: © Open Food Facts contributors, Lizenz [ODbL](https://opendatacommons.org/licenses/odbl/1-0/).

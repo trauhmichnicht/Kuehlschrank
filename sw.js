@@ -10,13 +10,13 @@
    Speicher: Produktdaten sollen immer frisch aus dem Internet kommen. */
 
 // Nach jeder Änderung an den App-Dateien hochzählen, damit installierte Apps die neue Version laden
-const CACHE_NAME = "kuehlschrank-cache-v3";
+const CACHE_NAME = "kuehlschrank-cache-v4";
 const APP_FILES = [
   "./",
   "./index.html",
-  "./styles.css?v=2",
+  "./styles.css?v=3",
   "./data.js?v=1",
-  "./app.js?v=3",
+  "./app.js?v=4",
   "./site.webmanifest",
   "./icon.svg",
   "./apple-touch-icon.png",
