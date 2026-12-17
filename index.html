@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8">
+    <!-- viewport-fit=cover: die App nutzt den ganzen iPhone-Bildschirm, auch neben der "Notch" -->
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <!-- Farbe der iPhone-Statusleiste: hell im Light Mode, dunkel im Dark Mode -->
+    <meta name="theme-color" content="#f3f6f4" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#0e1311" media="(prefers-color-scheme: dark)">
+    <meta name="description" content="Kühlschrank-Vorrat per Barcode erfassen, Haltbarkeit im Blick behalten und Einkaufsliste nach Supermarkt sortieren.">
+    <!-- Diese drei Zeilen sorgen dafür, dass die App vom Home-Bildschirm wie eine echte App startet -->
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <meta name="apple-mobile-web-app-title" content="Kühlschrank">
+    <link rel="manifest" href="site.webmanifest">
+    <link rel="icon" href="icon.svg" type="image/svg+xml">
+    <!-- Das iPhone braucht für den Home-Bildschirm ein PNG-Bild (SVG versteht es dort nicht) -->
+    <link rel="apple-touch-icon" href="apple-touch-icon.png">
+    <!-- "?v=1" bei CSS und JS: nach Änderungen hochzählen, damit das iPhone die neue Datei lädt -->
+    <link rel="stylesheet" href="styles.css?v=1">
+    <title>Kühlschrank</title>
+  </head>
+  <body>
+    <!-- ============ KOPFZEILE ============ -->
+    <header class="topbar">
+      <h1 id="view-title">Vorrat</h1>
+      <!-- Plus-Symbol: Produkt ohne Barcode einräumen (z. B. lose Äpfel). Nur im Vorrat sichtbar. -->
+      <button class="icon-btn" type="button" id="add-manual-btn" data-action="no-barcode" aria-label="Produkt ohne Barcode hinzufügen">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+      <!-- Zahnrad-Symbol für die Einstellungen -->
+      <button class="icon-btn" type="button" data-action="open-settings" aria-label="Einstellungen">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>
+      </button>
+    </header>
+
+    <!-- ============ INHALT ============
+         Hier zeichnet das JavaScript je nach gewähltem Tab den Vorrat oder die Einkaufsliste hinein. -->
+    <main id="view" class="view"></main>
+
+    <!-- ============ UNTERE LEISTE MIT DEN TABS ============ -->
+    <nav class="tabbar" aria-label="Bereiche">
+      <button class="tab is-active" type="button" data-action="tab" data-tab="vorrat">
+        <!-- Kühlschrank-Symbol -->
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="2.5" width="14" height="19" rx="2.5"/><path d="M5 9.5h14M8.5 5.5v1.5M8.5 12.5v3"/></svg>
+        <span>Vorrat</span>
+      </button>
+      <!-- Großer runder Knopf in der Mitte: Barcode scannen -->
+      <button class="scan-fab" type="button" data-action="scan" aria-label="Barcode scannen">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 8v8M10 8v8M13 8v8M16.5 8v8"/></svg>
+      </button>
+      <button class="tab" type="button" data-action="tab" data-tab="einkauf">
+        <!-- Einkaufswagen-Symbol -->
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h2l2.4 10.2a1.5 1.5 0 0 0 1.5 1.1h8.3a1.5 1.5 0 0 0 1.5-1.1L20.5 8H6.2"/><circle cx="9.5" cy="19.5" r="1.3"/><circle cx="17" cy="19.5" r="1.3"/></svg>
+        <span>Einkauf</span>
+        <!-- Kleine Zahl: wie viele Dinge noch auf der Liste stehen -->
+        <b class="tab-badge" id="shop-badge" hidden></b>
+      </button>
+    </nav>
+
+    <!-- ============ AUSKLAPPFENSTER (von unten) ============
+         Wird für Formulare benutzt: Produkt einräumen, Füllstand ändern, Einstellungen usw. -->
+    <div class="sheet-root" id="sheet-root" hidden>
+      <div class="sheet-backdrop" data-action="close-sheet"></div>
+      <section class="sheet" role="dialog" aria-modal="true" aria-label="Details">
+        <div class="sheet-grip" aria-hidden="true"></div>
+        <div id="sheet-content"></div>
+      </section>
+    </div>
+
+    <!-- ============ KAMERA / BARCODE-SCANNER ============ -->
+    <div class="scanner" id="scanner" hidden>
+      <!-- playsinline + muted sind auf dem iPhone nötig, sonst startet das Video nicht im Fenster -->
+      <video id="scanner-video" playsinline muted autoplay></video>
+      <!-- Der helle Rahmen zeigt, wohin der Barcode gehalten werden soll -->
+      <div class="scanner-frame" aria-hidden="true"><span class="scanner-line"></span></div>
+      <div class="scanner-top">
+        <button class="scanner-close" type="button" data-action="close-scanner">Abbrechen</button>
+      </div>
+      <div class="scanner-bottom">
+        <p class="scanner-hint" id="scanner-hint">Kamera wird gestartet …</p>
+        <div class="scanner-actions">
+          <button type="button" data-action="manual-barcode">Nummer eintippen</button>
+          <button type="button" data-action="no-barcode">Ohne Barcode</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Vorschläge beim Tippen von Produktnamen (Einkaufsliste und Einräumen).
+         Das JavaScript füllt sie mit den Namen aller bekannten Produkte. -->
+    <datalist id="product-names"></datalist>
+
+    <!-- ============ KURZE MELDUNG UNTEN ("Toast") ============ -->
+    <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+    <!-- Zuerst die festen Daten, dann das eigentliche Programm -->
+    <script src="data.js?v=1"></script>
+    <script src="app.js?v=1"></script>
+  </body>
+</html>

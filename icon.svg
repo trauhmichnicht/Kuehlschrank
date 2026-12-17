@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Grüner Hintergrund mit abgerundeten Ecken -->
+  <rect width="512" height="512" rx="120" fill="#2c7a57"/>
+  <!-- Kühlschrank-Körper -->
+  <rect x="146" y="86" width="220" height="340" rx="40" fill="#f3f6f4"/>
+  <!-- Trennlinie zwischen Gefrierfach und Kühlteil -->
+  <path d="M146 196h220" stroke="#2c7a57" stroke-width="16"/>
+  <!-- Griffe -->
+  <path d="M196 128v32M196 236v64" stroke="#2c7a57" stroke-width="18" stroke-linecap="round"/>
+  <!-- Kleines Häkchen: "alles im Blick" -->
+  <path d="M262 330l26 26 48-56" fill="none" stroke="#2f9a63" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
