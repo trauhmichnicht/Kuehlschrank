@@ -17,7 +17,7 @@
     <!-- Das iPhone braucht für den Home-Bildschirm ein PNG-Bild (SVG versteht es dort nicht) -->
     <link rel="apple-touch-icon" href="apple-touch-icon.png">
     <!-- "?v=1" bei CSS und JS: nach Änderungen hochzählen, damit das iPhone die neue Datei lädt -->
-    <link rel="stylesheet" href="styles.css?v=1">
+    <link rel="stylesheet" href="styles.css?v=2">
     <title>Kühlschrank</title>
   </head>
   <body>
@@ -79,6 +79,8 @@
       </div>
       <div class="scanner-bottom">
         <p class="scanner-hint" id="scanner-hint">Kamera wird gestartet …</p>
+        <!-- Kleingedruckte Fehlergründe, falls der Scanner nicht lädt -->
+        <p class="scanner-detail" id="scanner-detail" hidden></p>
         <div class="scanner-actions">
           <button type="button" data-action="manual-barcode">Nummer eintippen</button>
           <button type="button" data-action="no-barcode">Ohne Barcode</button>
@@ -95,6 +97,6 @@
 
     <!-- Zuerst die festen Daten, dann das eigentliche Programm -->
     <script src="data.js?v=1"></script>
-    <script src="app.js?v=1"></script>
+    <script src="app.js?v=3"></script>
   </body>
 </html>

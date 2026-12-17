@@ -1296,11 +1296,20 @@ const scanner = {
   stream: null,                           // das Kamerabild
   timer: null,                            // Zeitgeber für den nächsten Erkennungsversuch
   canvas: document.createElement("canvas"),
-  detector: null                          // der Barcode-Leser (wird beim ersten Mal geladen)
+  detector: null,                         // der Barcode-Leser (wird beim ersten Mal geladen)
+  detectorName: "",                       // welcher der Lese-Wege funktioniert hat
+  loading: null                           // läuft das Laden gerade?
 };
 
 function setScanHint(text) {
   document.getElementById("scanner-hint").textContent = text;
+}
+
+/* Kleingedruckte Zusatzinfo unter dem Hinweis (z. B. Fehlergründe) */
+function setScanDetail(text) {
+  const el = document.getElementById("scanner-detail");
+  el.textContent = text;
+  el.hidden = !text;
 }
 
 /* Lädt eine zusätzliche Skriptdatei erst, wenn sie gebraucht wird */
@@ -1314,38 +1323,166 @@ function loadScript(src) {
   });
 }
 
-/* Besorgt einen Barcode-Leser.
-   Manche Browser haben einen eingebauten ("BarcodeDetector"). Safari auf dem
-   iPhone hat ihn bisher nicht, dann wird die mitgelieferte Bibliothek im
-   Ordner "vendor" geladen. Sie bringt ihre eigene Erkennung (zxing_reader.wasm) mit. */
-async function getDetector() {
-  if (scanner.detector) return scanner.detector;
-  const formats = ["ean_13", "ean_8", "upc_a", "upc_e"];   // die Barcode-Arten auf Lebensmitteln
+/* ---------- Barcode-Leser besorgen ----------
+   Es gibt mehrere Wege, einen Barcode zu lesen. Die App probiert sie der Reihe
+   nach durch und nimmt den ersten, der funktioniert:
+     1. Ein im Browser eingebauter Leser ("BarcodeDetector"). Safari hat ihn
+        bisher nicht, Chrome auf Android schon.
+     2. Die schnelle Bibliothek "zxing-wasm" aus den Dateien der App
+        (barcode-detector.js und zxing_reader.wasm).
+     3. Dieselbe Bibliothek aus dem Internet, falls diese Dateien beim
+        Hochladen auf GitHub vergessen wurden.
+     4. Eine langsamere Ersatz-Bibliothek in reinem JavaScript ("zxing-js").
+        Sie läuft auch, wenn das iPhone WebAssembly abschaltet, z. B. im
+        Blockierungsmodus (Einstellungen › Datenschutz & Sicherheit).
+     5. Dieselbe Ersatz-Bibliothek aus dem Internet.
+   Jeder Weg muss zuerst einen Test-Barcode richtig lesen. Nur dann wird er benutzt. */
 
-  if ("BarcodeDetector" in window) {
-    try {
-      const supported = await window.BarcodeDetector.getSupportedFormats();
-      const usable = formats.filter((f) => supported.includes(f));
-      if (usable.length) {
-        scanner.detector = new window.BarcodeDetector({ formats: usable });
-        return scanner.detector;
-      }
-    } catch (error) { /* eingebauter Leser unbrauchbar: Bibliothek nehmen */ }
+const BARCODE_FORMATS = ["ean_13", "ean_8", "upc_a", "upc_e"];   // die Barcode-Arten auf Lebensmitteln
+const TEST_CODE = "4006381333931";                                 // beliebiger gültiger EAN-13-Code zum Testen
+const LOAD_TIMEOUT_MS = 20000;                                     // so lange darf ein Weg höchstens laden
+
+/* Wo die Bibliotheken liegen: direkt neben index.html (ohne Unterordner, damit
+   das Hochladen auf GitHub einfach bleibt) und als Ersatz im Internet (jsDelivr) */
+const SCANNER_SOURCES = {
+  wasmLocal: {
+    script: "barcode-detector.js?v=3",
+    wasm: (file) => new URL(file, document.baseURI).href
+  },
+  wasmOnline: {
+    script: "https://cdn.jsdelivr.net/npm/barcode-detector@3.2.6/dist/iife/ponyfill.js",
+    wasm: (file) => `https://fastly.jsdelivr.net/npm/zxing-wasm@3.1.9/dist/reader/${file}`
+  },
+  jsLocal: "zxing-library.min.js?v=1",
+  jsOnline: "https://cdn.jsdelivr.net/npm/@zxing/library@0.23.0/umd/index.min.js"
+};
+
+/* Bricht ab, wenn etwas zu lange dauert (statt ewig "Scanner wird geladen …" zu zeigen) */
+function withTimeout(promise, ms, what) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error(`${what} hat zu lange gedauert`)), ms))
+  ]);
+}
+
+/* Zeichnet einen EAN-13-Barcode auf eine Zeichenfläche. Damit prüft die App,
+   ob ein Leser wirklich funktioniert, bevor sie ihn benutzt.
+   Ein EAN-13-Code besteht aus 95 schmalen Streifen: Start, 6 Ziffern links,
+   Mitte, 6 Ziffern rechts, Ende. Jede Ziffer wird als 7 Streifen geschrieben. */
+function drawTestBarcode(code) {
+  const L = ["0001101", "0011001", "0010011", "0111101", "0100011", "0110001", "0101111", "0111011", "0110111", "0001011"];
+  const G = ["0100111", "0110011", "0011011", "0100001", "0011101", "0111001", "0000101", "0010001", "0001001", "0010111"];
+  const R = L.map((p) => p.replace(/./g, (bit) => (bit === "0" ? "1" : "0")));
+  // Die erste Ziffer steckt in der Mischung aus L- und G-Mustern der linken Hälfte
+  const parity = ["LLLLLL", "LLGLGG", "LLGGLG", "LLGGGL", "LGLLGG", "LGGLLG", "LGGGLL", "LGLGLG", "LGLGGL", "LGGLGL"][Number(code[0])];
+  let bits = "101";
+  for (let i = 1; i <= 6; i++) bits += (parity[i - 1] === "L" ? L : G)[Number(code[i])];
+  bits += "01010";
+  for (let i = 7; i <= 12; i++) bits += R[Number(code[i])];
+  bits += "101";
+
+  const bar = 3;                 // Breite eines Streifens in Pixeln
+  const margin = 12 * bar;       // weißer Rand links und rechts
+  const canvas = document.createElement("canvas");
+  canvas.width = bits.length * bar + margin * 2;
+  canvas.height = 120;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = "#000";
+  for (let i = 0; i < bits.length; i++) {
+    if (bits[i] === "1") ctx.fillRect(margin + i * bar, 10, bar, 100);
   }
+  return canvas;
+}
 
-  if (!window.BarcodeDetectionAPI) await loadScript("vendor/barcode-detector.js?v=1");
-  // Die Bibliothek soll ihre Erkennungsdatei aus unserem Ordner laden und nicht aus dem Internet
-  window.BarcodeDetectionAPI.setZXingModuleOverrides({
-    locateFile: (path, prefix) => (path.endsWith(".wasm") ? new URL(`vendor/${path}`, location.href).href : prefix + path)
+/* Weg 1: im Browser eingebauter Leser */
+async function createNativeDetector() {
+  if (!("BarcodeDetector" in window)) throw new Error("nicht vorhanden");
+  const supported = await window.BarcodeDetector.getSupportedFormats();
+  const usable = BARCODE_FORMATS.filter((f) => supported.includes(f));
+  if (!usable.length) throw new Error("kann keine EAN-Codes lesen");
+  return new window.BarcodeDetector({ formats: usable });
+}
+
+/* Wege 2 und 3: zxing-wasm (schnell, braucht WebAssembly) */
+async function createWasmDetector(source) {
+  if (typeof WebAssembly !== "object") throw new Error("WebAssembly ist ausgeschaltet (Blockierungsmodus?)");
+  if (!window.BarcodeDetectionAPI) await loadScript(source.script);
+  const api = window.BarcodeDetectionAPI;
+  // Einen eventuell fehlgeschlagenen früheren Ladeversuch vergessen
+  if (api.purgeZXingModule) api.purgeZXingModule();
+  // Der Bibliothek sagen, wo ihre Erkennungsdatei (.wasm) liegt
+  api.setZXingModuleOverrides({
+    locateFile: (path, prefix) => (path.endsWith(".wasm") ? source.wasm(path) : prefix + path)
   });
-  const detector = new window.BarcodeDetectionAPI.BarcodeDetector({ formats });
-  // Einmal an einem leeren Bild ausprobieren: So wird die Erkennung jetzt geladen
-  // und ein Fehler fällt sofort auf, nicht erst beim ersten Barcode.
-  const test = document.createElement("canvas");
-  test.width = test.height = 16;
-  await detector.detect(test);
-  scanner.detector = detector;
-  return detector;
+  return new api.BarcodeDetector({ formats: BARCODE_FORMATS });
+}
+
+/* Wege 4 und 5: zxing-js (reines JavaScript, langsamer, läuft aber überall).
+   Diese Bibliothek hat eine andere Bedienung. Deshalb wird sie hier so
+   "verpackt", dass sie sich genauso benutzen lässt wie die anderen Leser:
+   detect(bild) liefert eine Liste gefundener Codes. */
+async function createJsDetector(script) {
+  if (!window.ZXing) await loadScript(script);
+  const Z = window.ZXing;
+  const hints = new Map();
+  hints.set(Z.DecodeHintType.POSSIBLE_FORMATS, [Z.BarcodeFormat.EAN_13, Z.BarcodeFormat.EAN_8, Z.BarcodeFormat.UPC_A, Z.BarcodeFormat.UPC_E]);
+  const reader = new Z.MultiFormatReader();
+  reader.setHints(hints);
+  return {
+    async detect(canvas) {
+      try {
+        // Bild in Helligkeitswerte umwandeln, in Schwarz/Weiß zerlegen, dann lesen
+        const bitmap = new Z.BinaryBitmap(new Z.HybridBinarizer(new Z.HTMLCanvasElementLuminanceSource(canvas)));
+        return [{ rawValue: reader.decodeWithState(bitmap).getText() }];
+      } catch (error) {
+        return [];   // kein Barcode im Bild: das ist der Normalfall zwischen zwei Treffern
+      } finally {
+        reader.reset();
+      }
+    }
+  };
+}
+
+/* Liefert den Barcode-Leser. Läuft das Laden schon, wird auf denselben
+   Ladevorgang gewartet, statt ein zweites Mal von vorn zu beginnen. */
+function getDetector() {
+  if (scanner.detector) return Promise.resolve(scanner.detector);
+  if (!scanner.loading) {
+    scanner.loading = findWorkingDetector().finally(() => { scanner.loading = null; });
+  }
+  return scanner.loading;
+}
+
+/* Probiert alle Wege der Reihe nach durch. Merkt sich den ersten, der klappt.
+   Klappt keiner, enthält der Fehler die Gründe aller Versuche. */
+async function findWorkingDetector() {
+  const attempts = [
+    ["eingebaut", () => createNativeDetector()],
+    ["zxing-wasm (App)", () => createWasmDetector(SCANNER_SOURCES.wasmLocal)],
+    ["zxing-wasm (Internet)", () => createWasmDetector(SCANNER_SOURCES.wasmOnline)],
+    ["zxing-js (App)", () => createJsDetector(SCANNER_SOURCES.jsLocal)],
+    ["zxing-js (Internet)", () => createJsDetector(SCANNER_SOURCES.jsOnline)]
+  ];
+  const testImage = drawTestBarcode(TEST_CODE);
+  const problems = [];
+
+  for (const [name, create] of attempts) {
+    try {
+      const detector = await withTimeout(create(), LOAD_TIMEOUT_MS, name);
+      const found = await withTimeout(detector.detect(testImage), LOAD_TIMEOUT_MS, name);
+      if (!found.some((c) => c.rawValue === TEST_CODE)) throw new Error("liest den Test-Barcode nicht");
+      scanner.detector = detector;
+      scanner.detectorName = name;
+      return detector;
+    } catch (error) {
+      problems.push(`${name}: ${error && error.message ? error.message : error}`);
+    }
+  }
+  const error = new Error("Kein Barcode-Leser funktioniert");
+  error.details = problems;
+  throw error;
 }
 
 /* Öffnet die Kamera und sucht laufend nach einem Barcode */
@@ -1354,6 +1491,11 @@ async function openScanner() {
   scannerEl.hidden = false;
   scanner.active = true;
   setScanHint("Kamera wird gestartet …");
+  setScanDetail("");
+
+  // Den Barcode-Leser schon laden, während die Kamera startet: das spart Zeit
+  const detectorPromise = getDetector();
+  detectorPromise.catch(() => {});   // Fehler werden weiter unten behandelt
 
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     setScanHint("Die Kamera ist hier nicht verfügbar. Die App muss über https:// geöffnet werden. Du kannst die Nummer auch eintippen.");
@@ -1379,11 +1521,14 @@ async function openScanner() {
 
   let detector;
   try {
-    setScanHint("Scanner wird geladen …");
-    detector = await getDetector();
+    if (!scanner.detector) setScanHint("Scanner wird geladen …");
+    detector = await detectorPromise;
   } catch (error) {
-    console.error(error);
-    setScanHint("Der Scanner konnte nicht geladen werden. Tippe die Nummer ein.");
+    console.error(error, error.details);
+    if (!scanner.active) return;
+    setScanHint("Der Scanner konnte nicht geladen werden. Schließe die App ganz und öffne sie mit Internet erneut.");
+    // Die genauen Gründe klein darunter anzeigen, damit man den Fehler finden kann
+    setScanDetail((error.details || [String(error)]).join("\n"));
     return;
   }
   if (!scanner.active) return;

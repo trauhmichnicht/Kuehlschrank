@@ -18,7 +18,7 @@ Eine offlinefähige Web-App fürs iPhone. Du scannst den Barcode eines Produkts.
 GitHub Pages ist für **öffentliche** Repositorys kostenlos. Für private Repositorys brauchst du ein kostenpflichtiges GitHub-Konto. „Öffentlich“ betrifft nur den Programmcode. Deine Vorräte und Listen liegen nur auf deinem iPhone und landen nie auf GitHub.
 
 1. Auf [github.com](https://github.com) anmelden und oben rechts **+ › New repository** wählen. Einen Namen vergeben, z. B. `kuehlschrank`, **Public** auswählen und **Create repository** klicken.
-2. Auf der Seite des neuen Repositorys **uploading an existing file** anklicken. Alle Dateien und den Ordner `vendor` aus `App2` in das Fenster ziehen. Die Dateien selbst ziehen, nicht den Ordner `App2`. Dann **Commit changes** klicken.
+2. Auf der Seite des neuen Repositorys **uploading an existing file** anklicken. Alle Dateien aus `App2` in das Fenster ziehen oder über „choose your files“ auswählen. Die App hat keine Unterordner, alle Dateien liegen nebeneinander. Dann **Commit changes** klicken.
 3. Im Repository **Settings › Pages** öffnen. Unter **Branch** `main` und `/ (root)` wählen und **Save** klicken.
 4. Nach ein bis zwei Minuten steht oben die Adresse, z. B. `https://DEINNAME.github.io/kuehlschrank/`.
 
@@ -33,6 +33,13 @@ Hinweise:
 - Die Kamera funktioniert nur über `https://`. GitHub Pages liefert das automatisch.
 - iOS fragt bei Web-Apps vom Home-Bildschirm manchmal erneut nach der Kamera-Erlaubnis. Das ist eine Eigenheit von iOS, kein Fehler der App.
 - Die Produktsuche braucht Internet. Scannen, Einräumen und die Liste funktionieren auch offline. Bereits bekannte Produkte werden dann sofort erkannt.
+
+## Wenn der Scanner nicht lädt
+
+Die App probiert nacheinander mehrere Wege, Barcodes zu lesen. Erst die Scanner-Dateien der App, dann dieselben Bibliotheken aus dem Internet, zuletzt eine langsamere Ersatz-Bibliothek, die auch ohne WebAssembly läuft (z. B. im Blockierungsmodus von iOS). Klappt keiner davon, zeigt der Scanner kleingedruckt die Gründe an.
+
+- **„… konnte nicht geladen werden“:** Auf der Startseite des Repositorys prüfen, ob `barcode-detector.js`, `zxing_reader.wasm` und `zxing-library.min.js` direkt neben `index.html` liegen, nicht in einem Unterordner. Fehlende Dateien hochladen.
+- **Alle Wege schlagen fehl:** Die App ganz schließen (vom unteren Rand nach oben wischen und wegschieben) und mit Internet neu öffnen.
 
 ## Deine Daten
 
@@ -54,6 +61,8 @@ Alles wird lokal im Speicher der App auf dem iPhone abgelegt. Es gibt kein Konto
 | `app.js` | Programmlogik: Vorrat, Einkaufsliste, Scanner, Speichern |
 | `sw.js` | Service Worker, damit die App offline startet |
 | `site.webmanifest`, `icon.svg`, `apple-touch-icon.png`, `icon-512.png` | App-Name und Symbole für den Home-Bildschirm |
-| `vendor/` | Barcode-Erkennung: [barcode-detector](https://github.com/Sec-ant/barcode-detector) 3.2.6 und [zxing-wasm](https://github.com/Sec-ant/zxing-wasm) 3.1.9, beide unter MIT-Lizenz (siehe Lizenzdateien im Ordner) |
+| `barcode-detector.js`, `zxing_reader.wasm` | Barcode-Erkennung: [barcode-detector](https://github.com/Sec-ant/barcode-detector) 3.2.6 und [zxing-wasm](https://github.com/Sec-ant/zxing-wasm) 3.1.9 (MIT-Lizenz) |
+| `zxing-library.min.js` | Ersatz-Erkennung ohne WebAssembly: [@zxing/library](https://github.com/zxing-js/library) 0.23.0 (Apache-2.0-Lizenz) |
+| `*-LICENSE.txt` | Lizenztexte der drei Bibliotheken |
 
 Produktdaten: © Open Food Facts contributors, Lizenz [ODbL](https://opendatacommons.org/licenses/odbl/1-0/).

@@ -10,30 +10,33 @@
    Speicher: Produktdaten sollen immer frisch aus dem Internet kommen. */
 
 // Nach jeder Änderung an den App-Dateien hochzählen, damit installierte Apps die neue Version laden
-const CACHE_NAME = "kuehlschrank-cache-v1";
+const CACHE_NAME = "kuehlschrank-cache-v3";
 const APP_FILES = [
   "./",
   "./index.html",
-  "./styles.css?v=1",
+  "./styles.css?v=2",
   "./data.js?v=1",
-  "./app.js?v=1",
+  "./app.js?v=3",
   "./site.webmanifest",
   "./icon.svg",
   "./apple-touch-icon.png",
   "./icon-512.png",
   // Barcode-Scanner (wird erst beim ersten Scannen benutzt, aber schon jetzt
   // gespeichert, damit das Scannen auch ohne Internet funktioniert)
-  "./vendor/barcode-detector.js?v=1",
-  "./vendor/zxing_reader.wasm"
+  "./barcode-detector.js?v=3",
+  "./zxing_reader.wasm",
+  "./zxing-library.min.js?v=1"
 ];
 const NETWORK_TIMEOUT_MS = 4000;
 
 // Beim Installieren: alle App-Dateien frisch vom Server holen und speichern.
 // cache: "reload" verhindert, dass dabei eine alte Kopie aus dem Browser-Speicher genommen wird.
+// Jede Datei wird einzeln gespeichert: Fehlt eine (z. B. weil sie nicht mit
+// hochgeladen wurde), werden die anderen trotzdem gespeichert.
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) =>
-      cache.addAll(APP_FILES.map((url) => new Request(url, { cache: "reload" })))
+      Promise.allSettled(APP_FILES.map((url) => cache.add(new Request(url, { cache: "reload" }))))
     )
   );
   self.skipWaiting();

@@ -655,6 +655,17 @@ input[type="date"].input { min-height: 48px; text-align: left; }
 }
 .scanner-hint { margin: 0; font-weight: 600; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6); }
 .scanner-actions { display: flex; justify-content: center; gap: 10px; }
+.scanner-detail {
+  margin: -6px 0 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.55);
+  font-size: 11px;
+  line-height: 1.35;
+  text-align: left;
+  white-space: pre-line;   /* Zeilenumbrüche im Text auch anzeigen */
+  overflow-wrap: anywhere;
+}
 
 /* ---------- Kurze Meldung unten ---------- */
 .toast {
